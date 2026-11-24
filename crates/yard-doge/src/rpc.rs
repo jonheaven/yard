@@ -195,21 +195,49 @@ impl RpcClient {
 fn json_amount_to_koinu(v: Option<&Value>) -> Result<u64, Error> {
     match v {
         Some(Value::Number(n)) => {
+            // as_f64() is Some for every JSON number, including integers, so it
+            // must not run first. 1e8 DOGE * 1e8 koinu does not fit in an f64
+            // integer; the whole-DOGE path has to multiply in u64.
+            if let Some(i) = n.as_u64() {
+                return i
+                    .checked_mul(100_000_000)
+                    .ok_or_else(|| Error::Rpc("amount overflow".into()));
+            }
+            if let Some(i) = n.as_i64() {
+                if i < 0 {
+                    return Err(Error::Rpc("negative amount".into()));
+                }
+            }
             if let Some(f) = n.as_f64() {
-                // Round to nearest koinu. Consensus never sees this conversion.
+                if f < 0.0 {
+                    return Err(Error::Rpc("negative amount".into()));
+                }
                 let k = (f * 100_000_000.0).round();
-                if k < 0.0 || k > u64::MAX as f64 {
+                if k > u64::MAX as f64 {
                     return Err(Error::Rpc("amount out of range".into()));
                 }
-                Ok(k as u64)
-            } else if let Some(i) = n.as_u64() {
-                i.checked_mul(100_000_000)
-                    .ok_or_else(|| Error::Rpc("amount overflow".into()))
-            } else {
-                Err(Error::Rpc("unusable amount number".into()))
+                return Ok(k as u64);
             }
+            Err(Error::Rpc("unusable amount number".into()))
         }
         Some(Value::String(s)) => crate::fee::parse_doge_to_koinu(s),
         _ => Err(Error::Rpc("utxo missing amount".into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_doge_amount_is_exact_koinu() {
+        let whole = json!(100_000_000u64);
+        assert_eq!(
+            json_amount_to_koinu(Some(&whole)).unwrap(),
+            10_000_000_000_000_000
+        );
+        let frac = json!(1.5);
+        assert_eq!(json_amount_to_koinu(Some(&frac)).unwrap(), 150_000_000);
+        assert!(json_amount_to_koinu(Some(&json!(-1))).is_err());
     }
 }
