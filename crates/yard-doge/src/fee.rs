@@ -58,10 +58,15 @@ pub fn parse_doge_to_koinu(s: &str) -> Result<u64, crate::Error> {
             .parse()
             .map_err(|_| crate::Error::Amount("frac overflow".into()))?
     };
-    whole_n
+    let koinu = whole_n
         .checked_mul(KOINU_PER_DOGE)
         .and_then(|w| w.checked_add(frac_n))
-        .ok_or_else(|| crate::Error::Amount("koinu overflow".into()))
+        .ok_or_else(|| crate::Error::Amount("koinu overflow".into()))?;
+    // Core MAX_MONEY: 10 billion DOGE in one output.
+    if koinu > 10_000_000_000u64 * KOINU_PER_DOGE {
+        return Err(crate::Error::Amount("above MAX_MONEY".into()));
+    }
+    Ok(koinu)
 }
 
 pub fn koinu_to_doge_string(koinu: u64) -> String {
